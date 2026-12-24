@@ -2,7 +2,10 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { ProductsService } from './products.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { I18nService } from '../common/i18n';
-import { AddStoreProductInput } from './dto/product.input';
+import {
+  AddStoreProductInput,
+  UpdateStoreProductInput,
+} from './dto/product.input';
 
 describe('ProductsService', () => {
   let prisma: {
@@ -152,6 +155,39 @@ describe('ProductsService', () => {
     });
   });
 
+  describe('low stock flag (MOB-31)', () => {
+    const flagAfter = async (
+      saved: { stock: number; lowStockThreshold: number | null },
+      input: { stock?: number; lowStockThreshold?: number | null },
+    ) => {
+      prisma.storeProduct.findUnique.mockResolvedValue({
+        id: 1,
+        sellerId: 'seller-1',
+        ...saved,
+      });
+      await service.updateProduct({
+        input: { id: 1, ...input } as UpdateStoreProductInput,
+        sellerId: 'seller-1',
+      });
+      return prisma.storeProduct.update.mock.lastCall![0].data.isLowStock;
+    };
+
+    it('follows the stock and the alert level an edit leaves', async () => {
+      const soldOut = { stock: 0, lowStockThreshold: 5 };
+      await expect(flagAfter(soldOut, { stock: 50 })).resolves.toBe(false);
+      await expect(flagAfter(soldOut, {})).resolves.toBe(true);
+
+      const plenty = { stock: 8, lowStockThreshold: 5 };
+      await expect(flagAfter(plenty, { stock: 3 })).resolves.toBe(true);
+      await expect(flagAfter(plenty, { lowStockThreshold: 10 })).resolves.toBe(
+        true,
+      );
+      await expect(
+        flagAfter(plenty, { stock: 3, lowStockThreshold: null }),
+      ).resolves.toBe(false);
+    });
+  });
+
   describe('hidden sellers (STO-2)', () => {
     it("keeps a hidden seller's products out of listings, with the viewer's own excluded too", async () => {
       hidden.push({ sellerId: 'banned-1' });
@@ -208,6 +244,32 @@ describe('ProductsService', () => {
       });
       expect(page.nodes).toEqual([]);
       expect(prisma.storeProduct.findMany).not.toHaveBeenCalled();
+    });
+
+    it('lists paused products only for their owner (MOB-31)', async () => {
+      const list = (ownerView: boolean) =>
+        service.getProductsBySeller({
+          sellerId: 'shop-1',
+          page: 1,
+          pageSize: 10,
+          ownerView,
+        });
+      const lastWhere = () =>
+        prisma.storeProduct.findMany.mock.lastCall![0].where;
+
+      await list(true);
+      expect(lastWhere()).toEqual({ sellerId: 'shop-1', deletedAt: null });
+      await list(false);
+      expect(lastWhere()).toEqual({
+        sellerId: 'shop-1',
+        deletedAt: null,
+        isActive: true,
+      });
+
+      // An owner whose account is paused still manages their products.
+      hidden.push({ sellerId: 'shop-1' });
+      await list(true);
+      expect(lastWhere()).toEqual({ sellerId: 'shop-1', deletedAt: null });
     });
 
     it('treats a hidden or deleted product page as not found', async () => {
@@ -352,6 +414,19 @@ describe('ProductsService', () => {
         service.getStoreSellers({ categoryId: 3, limit: 24 }),
       ).resolves.toEqual([]);
       expect(prisma.storeProduct.groupBy).not.toHaveBeenCalled();
+    });
+
+    it('counts the given sellers whatever the limit, but not a hidden one (MOB-22)', async () => {
+      hidden.push({ sellerId: 'banned' });
+      const sellerIds = ['s1', 's2', 'banned'];
+      await service.getStoreSellers({ sellerIds, limit: 1 });
+
+      const args = prisma.storeProduct.groupBy.mock.calls[0][0];
+      expect(args.where.sellerId).toEqual({
+        in: sellerIds,
+        notIn: ['banned'],
+      });
+      expect(args.take).toBe(3);
     });
 
     it('keeps the limit between 1 and 50', async () => {

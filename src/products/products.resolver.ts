@@ -52,16 +52,20 @@ export class ProductsResolver {
     description:
       'Businesses with visible store products, most products first, for the ' +
       'stores row on /stores. With categoryId, only those selling in that ' +
-      'store category. Public.',
+      'store category. With sellerIds, only those sellers, and limit does ' +
+      'not apply. Public.',
   })
   async getStoreSellers(
     @Args('categoryId', { type: () => ID, nullable: true }) categoryId?: string,
     @Args('limit', { type: () => Int, defaultValue: 24 }) limit: number = 24,
+    @Args('sellerIds', { type: () => [ID], nullable: true })
+    sellerIds?: string[],
   ): Promise<StoreSellerEntity[]> {
     const id = categoryId ? Number(categoryId) : undefined;
     if (id !== undefined && !Number.isInteger(id)) return [];
     const rows = await this.productsService.getStoreSellers({
       categoryId: id,
+      sellerIds,
       limit,
     });
     return rows.map((row) => ({
@@ -105,6 +109,7 @@ export class ProductsResolver {
     @Args('sellerId', { type: () => ID }) sellerId: string,
     @Args('page', { type: () => Int, defaultValue: 1 }) page: number,
     @Args('pageSize', { type: () => Int, defaultValue: 10 }) pageSize: number,
+    @CurrentSeller() currentSellerId?: string,
     @Args('filter', { type: () => StoreProductFilterInput, nullable: true })
     filter?: StoreProductFilterInput,
     @Args('sort', { type: () => StoreProductSortInput, nullable: true })
@@ -116,6 +121,7 @@ export class ProductsResolver {
       pageSize,
       filter,
       sort,
+      ownerView: !!currentSellerId && currentSellerId === sellerId,
     });
   }
 

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Prisma, StoreStockMovementKind } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BadRequestError } from '../../common/exceptions';
+import { isLowStock } from './low-stock';
 import type {
   StockAdjustmentResult,
   StockItemInput,
@@ -133,7 +134,7 @@ export class StockService {
       where: { id: storeProductId },
       data: {
         stock,
-        isLowStock: stock <= (row.lowStockThreshold ?? 0),
+        isLowStock: isLowStock(stock, row.lowStockThreshold),
         updatedAt: new Date(),
       },
     });

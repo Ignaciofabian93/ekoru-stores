@@ -5,6 +5,10 @@ import { I18nService } from '../common/i18n';
 import { pickDefined, processBulkRows, type BulkResult } from '../common/utils';
 import { Language } from '../graphql/enums';
 import { ProductsService } from '../products/products.service';
+import {
+  DEFAULT_LOW_STOCK_THRESHOLD,
+  isLowStock,
+} from '../products/stock/low-stock';
 import type { BusinessStoreProductRowInput } from './dto';
 
 /** One request carries at most this many rows; the panel sends them in chunks. */
@@ -136,6 +140,7 @@ export class BusinessProductsService {
             price: true,
             hasOffer: true,
             offerPrice: true,
+            lowStockThreshold: true,
           },
         });
         if (!existing || existing.sellerId !== sellerId) {
@@ -161,6 +166,9 @@ export class BusinessProductsService {
           where: { id },
           data: {
             ...data,
+            ...(fields.stock !== undefined && {
+              isLowStock: isLowStock(fields.stock, existing.lowStockThreshold),
+            }),
             ...(row.isActive === true &&
               images.length === 0 && {
                 isActive: false,
@@ -200,6 +208,7 @@ export class BusinessProductsService {
           description: row.description!,
           price: row.price!,
           stock: row.stock!,
+          isLowStock: isLowStock(row.stock!, DEFAULT_LOW_STOCK_THRESHOLD),
           subCategoryId: row.subCategoryId!,
           sellerId,
           images,

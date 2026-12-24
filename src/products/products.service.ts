@@ -8,6 +8,7 @@ import {
 import { NotFoundError } from '../common/exceptions';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertAdminCan } from '../common/admin-access';
+import { isLowStock } from './stock/low-stock';
 import { Prisma } from '@prisma/client';
 import { I18nService } from '../common/i18n';
 import { Language } from '../graphql/enums';
@@ -240,20 +241,26 @@ export class ProductsService {
    * category's active subcategories count, the same rule as
    * getProductsByStoreCategory, so the row and the grid agree. Hidden sellers
    * (STO-2) never appear.
+   *
+   * With `sellerIds` it counts only those, whatever their place in the list:
+   * the app asks for the businesses it is showing (MOB-22).
    */
   async getStoreSellers({
     categoryId,
+    sellerIds,
     limit,
   }: {
     categoryId?: number;
+    sellerIds?: string[];
     limit: number;
   }): Promise<{ sellerId: string; productCount: number }[]> {
     const take = Math.min(
-      Math.max(Math.trunc(limit) || 1, 1),
+      Math.max(Math.trunc(sellerIds?.length ?? limit) || 1, 1),
       ProductsService.MAX_STORE_SELLERS,
     );
     const where = this.buildWhereClause({
       hidden: await this.hiddenSellerIds(),
+      near: sellerIds,
     });
 
     if (categoryId !== undefined) {
@@ -280,7 +287,10 @@ export class ProductsService {
   }
 
   /**
-   * Get store products by seller ID
+   * Get store products by seller ID. The owner also gets the paused ones, so
+   * their list can show them as drafts: without that a paused product left the
+   * list and could never be switched back on (MOB-31). Everyone else sees only
+   * what is on sale.
    */
   async getProductsBySeller({
     sellerId,
@@ -288,22 +298,22 @@ export class ProductsService {
     pageSize,
     filter,
     sort,
+    ownerView = false,
   }: {
     sellerId: string;
     page: number;
     pageSize: number;
     filter?: StoreProductFilterInput;
     sort?: StoreProductSortInput;
+    ownerView?: boolean;
   }) {
     // A hidden seller's shop page is empty.
-    if ((await this.hiddenSellerIds()).includes(sellerId)) {
+    if (!ownerView && (await this.hiddenSellerIds()).includes(sellerId)) {
       return this.createPaginatedResponse([], 0, page, pageSize);
     }
     const skip = (page - 1) * pageSize;
-    const where = {
-      ...this.buildWhereClause({ filter }),
-      sellerId,
-    };
+    const { isActive, ...filters } = this.buildWhereClause({ filter });
+    const where = { ...filters, ...(!ownerView && { isActive }), sellerId };
 
     const [products, totalCount] = await Promise.all([
       this.findPage(where, sort, skip, pageSize, { storeSubCategory: true }),
@@ -476,6 +486,7 @@ export class ProductsService {
     const product = await this.prisma.storeProduct.create({
       data: {
         ...rest,
+        isLowStock: isLowStock(rest.stock, rest.lowStockThreshold),
         sellerId,
         updatedAt: new Date(),
         materialCompositions: {
@@ -544,10 +555,17 @@ export class ProductsService {
       await this.assertValidComposition(input.materials);
     }
     const { id, materials, ...data } = input;
+    // A restocked product stops being "low"; one edited down starts (MOB-31).
+    const stock = data.stock ?? product.stock;
+    const threshold =
+      data.lowStockThreshold === undefined
+        ? product.lowStockThreshold
+        : data.lowStockThreshold;
     const updatedProduct = await this.prisma.storeProduct.update({
       where: { id },
       data: {
         ...data,
+        isLowStock: isLowStock(stock, threshold),
         updatedAt: new Date(),
         ...(materials && {
           materialCompositions: {

@@ -17,6 +17,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { Badge, WeightUnit, DimensionUnit, ProductSize } from '@prisma/client';
+import { DEFAULT_LOW_STOCK_THRESHOLD } from '../stock/low-stock';
 
 /**
  * A single material and the percentage it makes up of a store product. Combined
@@ -299,7 +300,7 @@ export class AddStoreProductInput {
   @Field(() => Int, {
     nullable: true,
     description: 'Low stock threshold',
-    defaultValue: 5,
+    defaultValue: DEFAULT_LOW_STOCK_THRESHOLD,
   })
   @IsOptional()
   @IsInt()
